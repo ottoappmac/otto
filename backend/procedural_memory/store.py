@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
+from backend import attempt_groups
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS episodes (
@@ -158,6 +160,8 @@ class ProcedureStore:
                     self._fts = True
                 except sqlite3.OperationalError:
                     self._fts = False
+        # Attempts at the same task, grouped, and what separated the ones that worked (backend/attempt_groups.py).
+        self.groups = attempt_groups.GroupStore(self.connect, read_only=read_only)
 
     # ── connections ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -269,6 +273,13 @@ class ProcedureStore:
         with self.connect() as db:
             self._drop_items(db, episode_id)
             db.execute("DELETE FROM episodes WHERE id=?", (episode_id,))
+        self._forget_attempts([episode_id])
+
+    def _forget_attempts(self, episode_ids: list[str]) -> None:
+        """Deleted runs stop counting as evidence; their groups' contrasts go until the groups are derived again."""
+        for eid in episode_ids:
+            for gid in self.groups.remove_attempt(eid):
+                self.groups.drop_contrast(gid)
 
     def prune(self, max_runs: int, *, keep: tuple[str, ...] | list[str] = ()) -> list[str]:
         """Delete the oldest runs beyond ``max_runs`` (0 = no limit) and return their ids. Runs that teach the agent
@@ -291,7 +302,8 @@ class ProcedureStore:
             for eid in ids:
                 self._drop_items(db, eid)
                 db.execute("DELETE FROM episodes WHERE id=?", (eid,))
-            return ids
+        self._forget_attempts(ids)
+        return ids
 
     # ── items ───────────────────────────────────────────────────────────────────────────────────────────
 

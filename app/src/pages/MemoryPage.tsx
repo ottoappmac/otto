@@ -28,13 +28,14 @@ import {
 } from "lucide-react";
 import { api } from "../hooks/useApi";
 import { ProceduresPanel } from "../components/memory/ProceduresPanel";
+import { CodingMemoryPanel } from "../components/memory/CodingMemoryPanel";
 import type { MemoryHitsResponse } from "../hooks/useApi";
 import type { AppSettings, MemoryConfig, MemoryTopic } from "../types";
 
 const AUTO_SAVE_DELAY_MS = 600;
 const STATUS_POLL_MS = 2000;
 
-const MEMORY_SUBTABS = ["Status", "Topics", "Procedures", "Search Index", "Configuration"] as const;
+const MEMORY_SUBTABS = ["Status", "Topics", "Procedures", "Coding", "Search Index", "Configuration"] as const;
 type MemorySubTab = (typeof MEMORY_SUBTABS)[number];
 
 type RunState = "idle" | "running" | "success" | "error" | "cancelled";
@@ -304,14 +305,16 @@ export function MemoryPanel() {
         ))}
       </div>
 
-      {memSubTab === "Procedures" ? (
+      {memSubTab === "Procedures" || memSubTab === "Coding" ? (
         <>
           {(saveStatus === "saving" || saveStatus === "saved" || saveStatus === "error") && (
             <p className={`text-2xs ${saveStatus === "saved" ? "text-emerald-500/70" : saveStatus === "error" ? "text-red-500/70" : "text-th-text-muted"}`}>
               {saveStatus === "saving" ? "Saving…" : saveStatus === "saved" ? "Saved" : "Save failed"}
             </p>
           )}
-          <ProceduresPanel settings={settings} setSettings={setSettings} />
+          {memSubTab === "Coding"
+            ? <CodingMemoryPanel settings={settings} setSettings={setSettings} />
+            : <ProceduresPanel settings={settings} setSettings={setSettings} />}
         </>
       ) : (
       <div className="flex items-center gap-2.5">

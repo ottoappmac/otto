@@ -218,6 +218,22 @@ The dashboard for the consolidation pipeline. Stat cards show transcript count, 
 
 Browse every topic file the pipeline produced, with its size. Click a row to read and edit the topic; **Refresh** re-scans the memory directory. These are the durable `<topic>.md` files the agent loads for context.
 
+### Coding
+
+What the coding agent learned per project. Off by default.
+
+| Option | Description |
+|---|---|
+| Coding memory | Save, per project, the commands a coding-agent run ran with their exit codes, and each turn's files and checks |
+| Tell the agent known commands | Add a few lines to the prompt when a coding session starts in the project: build, test and lint commands that worked, and fixes for commands that could not run |
+| Recipes from earlier changes | Give the coding agent `recall_project_procedure`: which files changed together and which checks passed in a similar earlier change, plus lessons |
+| Write lessons with the memory model | One call to the memory model per labelled run, for a short intent and up to 3 lessons |
+| Projects | Each project: the brief exactly as the agent sees it, commands and fixes, recipes and lessons (remove any), runs with thumbs up / down and **Don't learn**, and **Forget project** |
+
+Nothing is shared between projects. No file contents or diffs are stored, and commands with anything that looks like a credential, or a path that only exists on this machine, are skipped. A run teaches a recipe once you mark it as worked (a commit you asked for counts), or once a test or typecheck passed after its last edit and you moved on to another turn without undoing it. **Revert turn** and **Undo all** in Code mark that turn as not working.
+
+The project view also lists **What worked vs what did not**: when attempts at the same task differ (a turn you reverted and the retry that worked, or a task repeated), what the working ones did differently. The agent gets the closest one first when it asks for a similar change. Remove one with its button.
+
 ### Search Index
 
 ![Agent Memory — Search Index](screenshots/settings/agent-memory-search-index.png)

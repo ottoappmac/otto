@@ -367,3 +367,13 @@ list), hindsight relabelling, contrastive pass/fail lessons, batching changes.
 - **Staleness.** App versions and Otto's tools change. Mitigated by version stamps and outcome-based retirement.
 - **Benchmark leakage.** Covered above; a memory-on score is not reportable without the snapshot, fold and
   exclusions.
+
+## Contrasts (2026-12-03)
+
+Desktop runs also feed attempt groups (`backend/attempt_groups.py`; full description in
+`docs/coding-procedural-memory-plan.md`, "Contrasts"). A run the user marked as not working and a later run in the same
+session that worked at the same app form a `retry` group; MacArena's runs of one task form a `task` group. Where some
+attempts worked and some did not, `recall_procedure` puts one contrast ahead of the recipe: for example "worked: used
+a script for Numbers; looked at Numbers again after the last change / did not work: clicked through Numbers's
+interface". A benchmark task is never served a contrast from its own attempts. Excluded runs still count as failed
+attempts; deleted and pruned ones stop counting.

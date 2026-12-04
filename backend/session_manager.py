@@ -691,10 +691,37 @@ def _project_instructions(root: Path) -> str:
     )
 
 
+def _coding_memory_brief(host_path: str, agent: str | None, session_id: str | None = None) -> str:
+    """Known build / test commands for the project (``backend/coding_memory``), and the recall line when recipes
+    are served; "" when off or empty."""
+    try:
+        from backend.coding_memory.service import brief_for
+        from backend.coding_memory.tool import prompt_line
+        return brief_for(host_path, agent, session_id=session_id) + prompt_line(agent)
+    except Exception:
+        logger.debug("coding memory brief unavailable", exc_info=True)
+        return ""
+
+
+def _coding_memory_exclusions(agent: str | None) -> list[str]:
+    """When coding memory records a project's commands, keep them out of the agent's global AGENTS.md, where
+    one project's commands would reach every project."""
+    try:
+        from backend.coding_memory.service import CODING_AGENTS, config
+        if agent in CODING_AGENTS and config().enabled:
+            return ["How a project is built, tested, linted or run, and fixes for commands that failed: "
+                    "Otto records these per project from the commands' exit codes."]
+    except Exception:
+        logger.debug("coding memory config unavailable", exc_info=True)
+    return []
+
+
 def _mapped_project_prompt_block(
     workspace: SessionWorkspace | None,
     *,
     include_unmapped: bool = False,
+    agent: str | None = None,
+    session_id: str | None = None,
 ) -> str:
     """Session-context block for a mapped project folder.
 
@@ -702,6 +729,7 @@ def _mapped_project_prompt_block(
     so delegated work sees the same virtual / host paths.  When *workspace*
     is None, emit the "ask the user to map a folder" note only if
     *include_unmapped* is True (coding sessions / coding subagent).
+    *agent* gets the coding-memory brief for the project when it is a coding agent.
     """
     if workspace is not None and not workspace.grant_id:
         return (
@@ -723,6 +751,7 @@ def _mapped_project_prompt_block(
             "- Session output (reports, scratch files) still goes under `/output/`.\n"
         )
         instructions = _project_instructions(Path(workspace.host_path))
+        known = _coding_memory_brief(workspace.host_path, agent, session_id)
         return (
             f"\n\n## Mapped project\n"
             f"The user allowed a project folder for this session ({access}).\n"
@@ -734,6 +763,7 @@ def _mapped_project_prompt_block(
             f"shell commands (e.g. `ls`, `pytest`, `npm test`). HITL approval "
             f"still applies to the shell.\n"
             f"{edit_line}"
+            f"{known}"
             f"{instructions}"
         )
     if include_unmapped:
@@ -1752,6 +1782,7 @@ _AGENT_TOOL_ALLOWLIST: dict[str, frozenset[str]] = {
     "swebench-coding-agent": frozenset({
         "run_tests", "search_code", "project_check", "index_project",
         "grep_large_results",
+        "recall_project_procedure",  # bound only when a benchmark serves a coding-memory snapshot
     }),
     # CAD agents (BenchCAD). File and shell tools come from the filesystem
     # backend; only the MCP and image tools are listed here.
@@ -2577,7 +2608,7 @@ def _compile_library_subagent(
     system_prompt = get_agent_system_prompt(agent_spec.name) or ""
     if agent_spec.name in _FILESYSTEM_SUBAGENT_NAMES:
         system_prompt += _mapped_project_prompt_block(
-            workspace, include_unmapped=True,
+            workspace, include_unmapped=True, agent=agent_spec.name, session_id=session_id,
         )
 
     subagent_model = _resolve_subagent_model(agent_spec, model)
@@ -2698,6 +2729,11 @@ def _compile_library_subagent(
         extra_tools.extend(build_procedure_tools(agent_spec.name, session_id))
     except Exception:
         logger.debug("procedural memory tool unavailable", exc_info=True)
+    try:
+        from backend.coding_memory.tool import build_tools as build_coding_memory_tools
+        extra_tools.extend(build_coding_memory_tools(agent_spec.name, session_id))
+    except Exception:
+        logger.debug("coding memory tool unavailable", exc_info=True)
 
     subagent_tools = (
         agent_mcp_tools
@@ -3616,6 +3652,12 @@ class SessionManager:
                 agent_extra_tools.extend(build_procedure_tools(agent_name, session_id))
             except Exception:
                 logger.debug("procedural memory tool unavailable", exc_info=True)
+            # Coding memory (recall_project_procedure) for the coding agent, when recipes are served.
+            try:
+                from backend.coding_memory.tool import build_tools as build_coding_memory_tools
+                agent_extra_tools.extend(build_coding_memory_tools(agent_name, session_id))
+            except Exception:
+                logger.debug("coding memory tool unavailable", exc_info=True)
 
             # When the direct agent's model is vision-capable, swap the
             # macos-native text read_screen for the text+image combo and add
@@ -3903,6 +3945,7 @@ class SessionManager:
                     model=graph_llm,
                     memory_path=memory_path,
                     extract_every_n_turns=_MEMORY_EXTRACTION_INTERVAL,
+                    extra_exclusions=_coding_memory_exclusions(agent_name),
                 )
             )
 
@@ -4039,6 +4082,8 @@ class SessionManager:
         system_prompt += _mapped_project_prompt_block(
             workspace,
             include_unmapped=bool(agent_name and "coding" in agent_name),
+            agent=agent_name,
+            session_id=session_id,
         )
 
         system_prompt += (
@@ -5418,6 +5463,7 @@ class SessionManager:
         await self._maybe_start_deferred_distill()
         await self._maybe_evaluate_run(session)
         self._maybe_save_procedures(session)
+        self._maybe_save_coding_memory(session)
         yield {"type": "done", "content": ""}
 
     def _persist_plan(self, session_id: str, state: Any) -> None:
@@ -5489,6 +5535,23 @@ class SessionManager:
                 return
             except Exception:
                 logger.debug("procedural memory save failed", exc_info=True)
+
+        task = asyncio.create_task(_save())
+        self._bg_tasks = getattr(self, "_bg_tasks", set())
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    def _maybe_save_coding_memory(self, session: "Session") -> None:
+        """Record the commands this run's coding agent ran in the mapped project (``backend/coding_memory``).
+        Fire-and-forget; does nothing unless coding memory is on."""
+        async def _save() -> None:
+            try:
+                from backend.coding_memory import service as codemem
+                await codemem.save_session(session.id)
+            except FileNotFoundError:
+                return
+            except Exception:
+                logger.debug("coding memory save failed", exc_info=True)
 
         task = asyncio.create_task(_save())
         self._bg_tasks = getattr(self, "_bg_tasks", set())

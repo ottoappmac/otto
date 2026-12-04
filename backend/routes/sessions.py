@@ -1010,6 +1010,13 @@ async def api_workspace_revert(session_id: str, body: dict = Body(...)):
         )
     if result.get("conflicts") and not result.get("restored"):
         return JSONResponse(status_code=409, content=result)
+    if paths is None and not isinstance(hunk, int) and result.get("restored"):
+        # A whole turn undone (Revert turn / Undo all): coding memory learns that run did not work.
+        try:
+            from backend.coding_memory.service import on_revert
+            await on_revert(session_id, turn if isinstance(turn, int) else None)
+        except Exception:
+            logger.debug("coding memory revert label failed", exc_info=True)
     return result
 
 

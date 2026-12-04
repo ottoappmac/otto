@@ -84,7 +84,7 @@ these are derivable from the codebase itself
 transient state
 - Anything already present in the existing memory below
 - API keys, passwords, tokens, or any credentials
-
+{extra_exclusions}
 ## Existing memory
 
 <existing_memory>
@@ -142,6 +142,8 @@ class MemoryExtractionMiddleware(AgentMiddleware):
         memory_path: Filesystem path to the AGENTS.md to
             update. Must be absolute (not a virtual path).
         extract_every_n_turns: Run extraction every N turns.
+        extra_exclusions: More "What NOT to extract" bullets, for
+            things another memory already records.
     """
 
     def __init__(
@@ -150,8 +152,10 @@ class MemoryExtractionMiddleware(AgentMiddleware):
         model: BaseChatModel,
         memory_path: str | Path,
         extract_every_n_turns: int = 3,
+        extra_exclusions: list[str] | None = None,
     ) -> None:
         self._model = model
+        self._extra_exclusions = "".join(f"- {line}\n" for line in (extra_exclusions or []))
         self._memory_path = Path(memory_path)
         self._extract_every_n = max(1, extract_every_n_turns)
         self._turn_count = 0
@@ -276,6 +280,7 @@ class MemoryExtractionMiddleware(AgentMiddleware):
 
         prompt = MEMORY_EXTRACTION_PROMPT.format(
             existing_memory=existing,
+            extra_exclusions=self._extra_exclusions,
         )
 
         try:

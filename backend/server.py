@@ -55,6 +55,7 @@ from backend.routes.openclaw_hooks import router as openclaw_hooks_router
 from backend.routes.memory import router as memory_router
 from backend.routes.embeddings import router as embeddings_router
 from backend.routes.procedures import router as procedures_router
+from backend.routes.coding_memory import router as coding_memory_router
 from backend.routes.mlx import router as mlx_router
 from backend.routes.exo import router as exo_router
 from backend.routes.node import router as node_router
@@ -775,6 +776,7 @@ app.include_router(openclaw_hooks_router)
 app.include_router(memory_router)
 app.include_router(embeddings_router)
 app.include_router(procedures_router)
+app.include_router(coding_memory_router)
 app.include_router(mlx_router)
 app.include_router(exo_router)
 app.include_router(omlx_router)
