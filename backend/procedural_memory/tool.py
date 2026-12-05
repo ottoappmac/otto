@@ -13,6 +13,7 @@ import json
 import logging
 from typing import Any
 
+from backend import attempt_groups
 from backend.procedural_memory import compact, retrieve, service
 
 logger = logging.getLogger(__name__)
@@ -125,15 +126,45 @@ async def run_recall(*, agent: str, session_id: str | None, task: str = "", app:
     res = await retrieve.recall(st, service.get_embedder(), query=task, family=compact.family(agent), app=app,
                                 floor=rt.floor, max_tokens=rt.max_tokens, current_task_text=current, usage=usage,
                                 exact_only=rt.live)
-    record.update(used=res.used(), candidates=[c.as_log() for c in res.candidates], abstained=res.abstained,
-                  tokens=res.tokens, text=res.text)   # exactly what the agent got (memory_calls.jsonl)
+    text = res.text
+    con = await _contrast(st, rt, task=task, agent=agent, app=app, session_id=session_id, current=current)
+    if con is not None:
+        # Attempts at a similar task that worked and did not, ahead of the recipe.
+        text = con.text if res.abstained else f"{con.text}\n\n{res.text}"
+        record["contrast"] = {"id": con.id, "kind": con.kind, "n_pass": con.n_pass, "n_fail": con.n_fail,
+                              "strength": con.strength}
+    record.update(used=res.used(), candidates=[c.as_log() for c in res.candidates],
+                  abstained=res.abstained and con is None, tokens=len(text) // 4,
+                  text=text)   # exactly what the agent got (memory_calls.jsonl)
     ws = service.write_store(rt)
+    if ws is not None and session_id and con is not None:
+        try:
+            ws.groups.record_usage(con.id, session_id)
+        except Exception:  # noqa: BLE001
+            logger.debug("[procmem] contrast usage not recorded", exc_info=True)
     if ws is not None and session_id and res.returned:
         try:
             ws.record_usage([it.id for it in res.returned], session_id)
         except Exception:  # noqa: BLE001 — bookkeeping never breaks the agent
             logger.debug("[procmem] usage not recorded", exc_info=True)
-    return res.text, record
+    return text, record
+
+
+async def _contrast(st: Any, rt: Any, *, task: str, agent: str | None, app: str | None, session_id: str | None,
+                    current: str) -> Any:
+    """The best contrast for this step, or None. A benchmark task is never served one built from its own
+    attempts (same task text), and no session from its own attempts."""
+    try:
+        pool = st.groups.contrasts(compact.family(agent))
+        if not pool:
+            return None
+        qvec = (await service.get_embedder().embed([task]))[0]
+        return attempt_groups.pick(pool, qvec, features={f"app:{app}"} if app else set(), floor=rt.floor,
+                                   exclude_session=session_id,
+                                   exclude_task_key=attempt_groups.text_key(current) if current else None)
+    except Exception:  # noqa: BLE001 — contrasts are extra; recall works without them
+        logger.debug("[procmem] no contrast", exc_info=True)
+        return None
 
 
 PROMPT_HINT = """

@@ -1244,6 +1244,85 @@ export interface MemoryConfig {
   embedding?: EmbeddingConfig;
 }
 
+/** Coding memory (backend ``CodingMemoryConfig``): what works in each project, learned from coding-agent runs. */
+export interface CodingMemoryConfig {
+  enabled: boolean;
+  inject_brief: boolean;
+  max_brief_tokens: number;
+  max_items_per_project: number;
+  serve_recipes: boolean;
+  similarity_floor: number;
+  max_recall_tokens: number;
+  enrich_with_llm: boolean;
+}
+
+export interface CodingMemoryProject {
+  id: string;
+  root: string;
+  remote: string | null;
+  name: string;
+  updated_at: number;
+  items: number;
+  runs: number;
+}
+
+export interface CodingMemoryItem {
+  id: number;
+  kind: "command" | "fix" | "recipe" | "lesson";
+  category: string;
+  text: string;
+  cwd: string;
+  command: string;
+  successes: number;
+  failures_since_ok: number;
+  last_ok: number | null;
+  last_seen: number;
+  run_id: string | null;
+  paths: string[];
+  uses: number;
+  use_failures: number;
+  shown: boolean;
+}
+
+export interface CodingMemoryRun {
+  id: string;
+  session_id: string;
+  user_index: number | null;
+  task_text: string;
+  intent: string | null;
+  status: "pending" | "admitted" | "failure";
+  excluded: number;
+  created_at: number;
+  data: { files: string[]; verify: string[]; failures: string[] };
+  labels: Record<string, "success" | "failure">;
+}
+
+/** What separated attempts at the same task that worked from those that did not (backend/attempt_groups.py). */
+export interface CodingMemoryContrast {
+  id: string;
+  kind: "retry" | "task" | "intent";
+  when_text: string;
+  do: string[];
+  avoid: string[];
+  why: string;
+  text: string;
+  strength: number;
+  n_pass: number;
+  n_fail: number;
+  uses: number;
+  use_failures: number;
+  shown: boolean;
+}
+
+export interface CodingMemoryProjectDetail {
+  project: CodingMemoryProject;
+  items: CodingMemoryItem[];
+  learned: CodingMemoryItem[];
+  runs: CodingMemoryRun[];
+  brief: string;
+  contrasts?: CodingMemoryContrast[];
+}
+
 /** Procedural memory (backend ``ProceduralMemoryConfig``): learn from finished macOS desktop agent runs. */
 export interface ProceduralMemoryConfig {
   enabled: boolean;
@@ -2061,6 +2140,7 @@ export interface ActionPolicySettings {
 
 export interface AppSettings {
   procedural_memory?: ProceduralMemoryConfig;
+  coding_memory?: CodingMemoryConfig;
   llm: LLMConfig;
   orchestrator: OrchestratorConfig;
   mcp_servers: MCPServerConfig[];

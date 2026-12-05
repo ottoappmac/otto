@@ -752,3 +752,53 @@ def test_similarity_threshold_bounds():
     for bad in (-0.1, 1.5):
         with pytest.raises(pydantic.ValidationError):
             ProceduralMemoryConfig(similarity_floor=bad)
+
+
+# ── attempt groups and contrasts (backend/attempt_groups.py) ────────────────────────────────────────────────
+
+def _numbers_episode(st, sid, steps, text="Format the Amount column in Numbers as currency"):
+    data = {"steps": [{"i": n, "keep": True, **s} for n, s in enumerate(steps)], "segments": [], "facts": [],
+            "artifacts": [], "actions": len(steps), "infra_error": False, "self_report": "success"}
+    eid, _ = st.upsert_episode(session_id=sid, subagent_tag=f"macos-desktop-agent #{len(st.episodes_for_session(sid))}",
+                               agent="macos-desktop-agent", family="desktop", track="app", task_id=None,
+                               task_text=text, apps=["Numbers"], self_report="success", data=data)
+    return eid
+
+
+CLICKED = [{"kind": "act", "app": "Numbers", "tool": "click", "target": "Format menu"},
+           {"kind": "act", "app": "Numbers", "tool": "click", "target": "Currency"}]
+SCRIPTED = [{"kind": "script", "app": "Numbers", "tool": "applescript", "target": "set format of column"},
+            {"kind": "read", "app": "Numbers", "tool": "observe", "target": "Amount column"}]
+
+
+def test_a_failed_desktop_run_and_its_retry_make_a_contrast_for_recall(mem):
+    rt, st = mem
+    first = _numbers_episode(st, "s1", CLICKED)
+    run(service.apply_user_answer(first, False, st=st, rt=rt))             # "did not work"
+    second = _numbers_episode(st, "s1", SCRIPTED, text="Try again, it did not change")
+    run(service.apply_user_answer(second, True, st=st, rt=rt))             # the retry worked
+
+    [g] = st.groups.groups(kind="retry")
+    assert g["state"] == "mixed"
+    [c] = st.groups.contrasts()
+    assert "used a script (AppleScript or shell) for Numbers" in c.do
+    assert "looked at Numbers again after the last change" in c.do
+    assert "clicked and typed through Numbers's interface" in c.avoid
+    assert "stopped without looking at the result after the last change" in c.avoid
+
+    text, rec = run(tool.run_recall(agent="macos-desktop-agent", session_id="new", app="Numbers",
+                                    task="Format the Amount column in Numbers as currency"))
+    assert text.startswith("Earlier attempts at") and rec["contrast"]["id"] == c.id
+    # The session the attempts came from is never served its own contrast.
+    text, rec = run(tool.run_recall(agent="macos-desktop-agent", session_id="s1", app="Numbers",
+                                    task="Format the Amount column in Numbers as currency"))
+    assert "contrast" not in rec
+
+
+def test_the_agent_saying_it_worked_is_not_evidence(mem):
+    rt, st = mem
+    first = _numbers_episode(st, "s1", CLICKED)
+    run(service.apply_user_answer(first, False, st=st, rt=rt))
+    _numbers_episode(st, "s1", SCRIPTED, text="Try again")                 # self-report only: no label
+    run(service.sync_attempt(st.episodes_for_session("s1")[-1]["id"], st))
+    assert st.groups.contrasts() == []

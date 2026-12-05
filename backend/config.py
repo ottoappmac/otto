@@ -910,6 +910,29 @@ class ProceduralMemoryConfig(BaseModel):
     max_saved_runs: int = Field(default=500, ge=0)
 
 
+class CodingMemoryConfig(BaseModel):
+    """Coding procedural memory: what works in each project, learned from coding-agent runs
+    (``backend/coding_memory``). Separate from ``procedural_memory`` (desktop and browser agents).
+
+    Off by default. When on, the commands a coding-agent run ran in a mapped project are saved with their exit
+    codes, and the ones that work are shown to the coding agent in that project's later sessions.
+    """
+
+    enabled: bool = False
+    # Add the project brief (known build / test commands and fixes) to the mapped-project prompt block.
+    inject_brief: bool = True
+    max_brief_tokens: int = Field(default=250, ge=50, le=2000)
+    # Most items kept per project; the least recently seen go first.
+    max_items_per_project: int = Field(default=200, ge=0)
+    # Offer recall_project_procedure (recipes and lessons from labelled runs) to the coding agent.
+    serve_recipes: bool = True
+    # Minimum cosine similarity for a recipe or lesson to be returned; below it recall says nothing was found.
+    similarity_floor: float = Field(default=0.45, ge=0.0, le=1.0)
+    max_recall_tokens: int = Field(default=600, ge=100, le=3000)
+    # One LLM call per labelled run for the recipe's intent and up to 3 lessons; off = first sentence, no lessons.
+    enrich_with_llm: bool = True
+
+
 class MemoryConfig(BaseModel):
     """Memory consolidation settings."""
 
@@ -1489,6 +1512,7 @@ class AppConfig(BaseModel):
     openclaw: OpenClawConfig = Field(default_factory=OpenClawConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     procedural_memory: ProceduralMemoryConfig = Field(default_factory=ProceduralMemoryConfig)
+    coding_memory: CodingMemoryConfig = Field(default_factory=CodingMemoryConfig)
     exo: ExoConfig = Field(default_factory=ExoConfig)
     omlx: OmlxConfig = Field(default_factory=OmlxConfig)
     activity: ActivityConfig = Field(default_factory=ActivityConfig)

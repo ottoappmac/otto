@@ -574,6 +574,25 @@ export const api = {
       `/api/procedures/sessions/${encodeURIComponent(sessionId)}/feedback`,
       { method: "POST", body: JSON.stringify({ worked }) },
     ),
+  listCodingMemoryProjects: () =>
+    request<{ enabled: boolean; projects: import("../types").CodingMemoryProject[] }>("/api/coding-memory/projects"),
+  getCodingMemoryProject: (id: string) =>
+    request<import("../types").CodingMemoryProjectDetail>(`/api/coding-memory/projects/${encodeURIComponent(id)}`),
+  codingMemoryProjectByPath: (path: string) =>
+    request<{ project_id: string; known: boolean }>(`/api/coding-memory/by-path?path=${encodeURIComponent(path)}`),
+  hideCodingMemoryItem: (id: number) =>
+    request<{ ok: boolean }>(`/api/coding-memory/items/${id}/hide`, { method: "POST" }),
+  hideCodingMemoryContrast: (id: string) =>
+    request<{ ok: boolean }>(`/api/coding-memory/contrasts/${encodeURIComponent(id)}/hide`, { method: "POST" }),
+  excludeCodingMemoryRun: (id: string) =>
+    request<{ ok: boolean }>(`/api/coding-memory/runs/${encodeURIComponent(id)}/exclude`, { method: "POST" }),
+  forgetCodingMemoryProject: (id: string) =>
+    request<{ ok: boolean }>(`/api/coding-memory/projects/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  sendCodingMemoryFeedback: (sessionId: string, worked: boolean, userIndex?: number | null) =>
+    request<{ updated: string[] }>(`/api/coding-memory/sessions/${encodeURIComponent(sessionId)}/feedback`, {
+      method: "POST",
+      body: JSON.stringify({ worked, user_index: userIndex ?? null }),
+    }),
   excludeProcedureEpisode: (id: string) =>
     request<{ ok: boolean }>(`/api/procedures/episodes/${encodeURIComponent(id)}/exclude`, { method: "POST" }),
   deleteProcedureEpisode: (id: string) =>

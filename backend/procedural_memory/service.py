@@ -28,6 +28,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from backend import attempt_groups
 from backend.procedural_memory import compact, enrich, policy
 from backend.procedural_memory.embed import Embedder, default_embedder
 from backend.procedural_memory.store import ProcedureStore
@@ -210,7 +211,7 @@ def save_rows(rows: list[dict], *, session_id: str, direct_agent: str | None, tr
     for run in compact.split_runs(rows, session_id, direct_agent=direct_agent):
         ep = compact.compact(run)
         eid, _ = st.upsert_episode(session_id=session_id, subagent_tag=run.subagent_tag, agent=run.agent,
-                                   family=run.family, track=track, task_id=task_id, task_text=run.task_text,
+                                   family=compact.family(run.agent), track=track, task_id=task_id, task_text=run.task_text,
                                    apps=ep.apps, self_report=ep.self_report, data=episode_data(ep), model=model)
         existing = {(lab["source"], lab["value"]) for lab in st.labels(eid)}
         if ep.self_report != "unknown" and ("self_report", ep.self_report) not in existing:
@@ -304,6 +305,8 @@ async def apply_user_answer(episode_id: str, worked: bool, *, st: ProcedureStore
         st.add_label(episode_id, "user", "failure")
         st.drop_items(episode_id)
         st.set_status(episode_id, "excluded", label="failure", label_source="user")
+        # Nothing of it is used, but it still counts as a failed attempt next to the ones that worked.
+        await _sync_quietly(episode_id, st)
     return (st.episode(episode_id) or {}).get("status") or ""
 
 
@@ -331,7 +334,15 @@ async def record_session_feedback(session_id: str, worked: bool) -> dict[str, An
 
 async def reconsider(episode_id: str, *, st: ProcedureStore, rt: Runtime | None = None,
                      llm: enrich.LLMCall | None = None, use_llm: bool | None = None) -> policy.Decision:
-    """Apply the admission policy to an episode's current labels: write and embed its pieces, or drop them."""
+    """Apply the admission policy to an episode's current labels (write and embed its pieces, or drop them), then
+    update its place among attempts at the same task."""
+    decision = await _reconsider(episode_id, st=st, rt=rt, llm=llm, use_llm=use_llm)
+    await _sync_quietly(episode_id, st)
+    return decision
+
+
+async def _reconsider(episode_id: str, *, st: ProcedureStore, rt: Runtime | None = None,
+                      llm: enrich.LLMCall | None = None, use_llm: bool | None = None) -> policy.Decision:
     rt = rt or runtime()
     ep = st.episode(episode_id)
     if ep is None:
@@ -366,6 +377,87 @@ async def reconsider(episode_id: str, *, st: ProcedureStore, rt: Runtime | None 
     st.set_status(episode_id, "admitted", label=decision.label, label_source=decision.source,
                   confidence=decision.confidence, intent=info["intent"])
     return decision
+
+
+# ── attempts and contrasts (backend/attempt_groups.py) ──────────────────────────────────────────────────────
+
+def describe(feature: str) -> str | None:
+    """A desktop feature as a "worked" / "did not work" line."""
+    kind, _, app = feature.partition(":")
+    return {"script": f"used a script (AppleScript or shell) for {app}",
+            "ui": f"clicked and typed through {app}'s interface",
+            "verify": f"looked at {app} again after the last change",
+            "noverify": "stopped without looking at the result after the last change",
+            "app": f"worked in {app}"}.get(kind)
+
+
+def attempt_features(ep: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """An episode's features (apps, scripted or clicked, checked afterwards or not) and its kept steps in order."""
+    steps = [s for s in (ep.get("data") or {}).get("steps") or [] if isinstance(s, dict)]
+    feats = [f"app:{a}" for a in ep.get("apps") or []]
+    for s in steps:
+        if s.get("app") and s.get("kind") == "script":
+            feats.append(f"script:{s['app']}")
+        elif s.get("app") and s.get("kind") == "act":
+            feats.append(f"ui:{s['app']}")
+    changes = [n for n, s in enumerate(steps) if s.get("kind") in ("act", "script")]
+    if changes:
+        after = [s for s in steps[changes[-1] + 1:] if s.get("kind") == "read" and s.get("app")]
+        feats += [f"verify:{s['app']}" for s in after] or ["noverify"]
+    order = [f"{s.get('kind')} {s.get('app') or ''}: {s.get('target') or s.get('tool') or ''}".strip()
+             for s in steps if s.get("keep") and s.get("kind") in ("act", "script", "read")]
+    return sorted(set(feats), key=feats.index), order[:80]
+
+
+def _attempt_outcome(ep: dict[str, Any]) -> tuple[str | None, float]:
+    label, source = ep.get("label"), ep.get("label_source") or ""
+    if label not in ("success", "failure") or source in ("", "self_report"):
+        return None, 0.0                      # the agent saying it is done is never evidence
+    if source == "judge":
+        return label, float(ep.get("confidence") or attempt_groups.WEIGHTS["judge"])
+    return label, attempt_groups.WEIGHTS.get(source, 0.5)
+
+
+async def sync_attempt(episode_id: str, st: ProcedureStore) -> list[str]:
+    """Record the episode as an attempt and update its groups (retries in its session, the same task, similar
+    tasks elsewhere). Returns the contrasts now stored for those groups."""
+    ep = st.episode(episode_id)
+    if ep is None:
+        for gid in st.groups.remove_attempt(episode_id):
+            st.groups.drop_contrast(gid)
+        return []
+    outcome, weight = _attempt_outcome(ep)
+    feats, order = attempt_features(ep)
+    session = sorted(st.episodes_for_session(ep["session_id"]), key=lambda e: (e.get("created_at") or 0, e["id"]))
+    turn = next((n for n, e in enumerate(session) if e["id"] == episode_id), 0)
+    text = ep.get("task_text") or ""
+    intent = (ep.get("intent") or text).strip()[:300]
+    task_key = f"task:{ep['task_id']}" if ep.get("task_id") else attempt_groups.task_key_for(text)
+    vec: list[float] = []
+    prev = st.groups.attempts([episode_id])
+    if intent and not (prev and prev[0].intent == intent and prev[0].vec):
+        try:
+            vec = (await get_embedder().embed([intent]))[0]
+        except Exception:  # noqa: BLE001 — no embedder: grouped by session and task only
+            vec = []
+    att = attempt_groups.Attempt(id=episode_id, scope=ep.get("family") or "desktop", session_id=ep["session_id"],
+                                 turn=turn, outcome=outcome, weight=weight, features=feats, steps=order,
+                                 task_key=task_key, keys=[attempt_groups.text_key(text)] if text else [],
+                                 intent=intent, vec=vec, created_at=ep.get("created_at") or 0.0)
+
+    async def embed(texts: list[str]) -> list[list[float]]:
+        return await get_embedder().embed(texts)
+
+    return await attempt_groups.update(st.groups, att, describe=describe, embed=embed)
+
+
+async def _sync_quietly(episode_id: str, st: ProcedureStore) -> None:
+    if st.read_only:
+        return
+    try:
+        await sync_attempt(episode_id, st)
+    except Exception:  # noqa: BLE001 — contrasts are extra; a failure here never loses the run
+        logger.warning("[procmem] episode %s: attempt groups not updated", episode_id, exc_info=True)
 
 
 def build_items(ep: dict[str, Any], decision: policy.Decision, info: dict[str, Any],
@@ -451,6 +543,7 @@ def record_outcome(session_id: str, *, score: float | None, outcome: str) -> int
     st = write_store()
     if st is None:
         return 0
+    st.groups.record_outcome(session_id, outcome)
     return st.record_outcome(session_id, score=score, outcome=outcome)
 
 

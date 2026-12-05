@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  AlertTriangle, ArrowDown, Bot, Bug, Check, ClipboardList, Clock, Copy, ExternalLink, FileDiff, FileMinus2, FilePen, FilePlus2,
+  AlertTriangle, ArrowDown, Bot, Brain, Bug, Check, ClipboardList, Clock, Copy, ExternalLink, FileDiff, FileMinus2, FilePen, FilePlus2,
   FileText, Folder, FolderPlus, GitBranch, Globe, Hammer, HelpCircle, Lock, Maximize2, MessageSquare, Minimize2, PanelBottom, PanelLeft, PanelRight, Plus,
   RotateCcw, SendHorizontal, Square, SquareTerminal, Terminal, Trash2, Undo2, X,
 } from "lucide-react";
@@ -41,6 +41,7 @@ import { FolderGrantDialog } from "../components/action/FolderGrantDialog";
 import { PatchView } from "../components/code/PatchView";
 import { FileEditor } from "../components/code/FileEditor";
 import { TerminalPanel } from "../components/code/TerminalPanel";
+import { CodeProjectMemory } from "../components/memory/CodingMemoryPanel";
 import { splitDroppedPaths } from "../utils/droppedPaths";
 import { formatSnippets, isTerminalPaste, makeSnippet, type Snippet } from "../utils/terminalClip";
 import InlineUrlInput, { type InlineUrlInputHandle } from "../components/chat/InlineUrlInput";
@@ -56,7 +57,7 @@ import type {
   WSMessage,
 } from "../types";
 
-type Inspector = "changes" | "files" | "terminal" | "output" | "timeline" | "plan";
+type Inspector = "changes" | "files" | "terminal" | "output" | "timeline" | "memory" | "plan";
 
 const LAST_GRANT = "otto.code.lastGrant";
 const LAST_MODE = "otto.code.mode";
@@ -1391,8 +1392,8 @@ export default function CodePage() {
   const inspectorPane = (
     <>
         <div className="flex border-b border-th-border px-1 pt-1 text-xs" role="tablist" aria-label="Inspector">
-          {(["changes", "files", "terminal", "output", "timeline", ...(hasPlan || mode === "plan" ? ["plan"] : [])] as Inspector[]).map((tab) => {
-            const TabIcon = { changes: FileDiff, files: Folder, terminal: SquareTerminal, output: Terminal, timeline: Clock, plan: ClipboardList }[tab];
+          {(["changes", "files", "terminal", "output", "timeline", "memory", ...(hasPlan || mode === "plan" ? ["plan"] : [])] as Inspector[]).map((tab) => {
+            const TabIcon = { changes: FileDiff, files: Folder, terminal: SquareTerminal, output: Terminal, timeline: Clock, memory: Brain, plan: ClipboardList }[tab];
             return (
               <button
                 key={tab}
@@ -1595,6 +1596,11 @@ export default function CodePage() {
             </div>
           )}
           {inspector === "timeline" && <RunTimeline events={events} />}
+          {inspector === "memory" && (
+            session?.workspace?.host_path || selected?.realpath
+              ? <CodeProjectMemory hostPath={(session?.workspace?.host_path || selected?.realpath) as string} sessionId={sessionId ?? null} />
+              : <p className="text-2xs text-th-text-muted">Select a project to see what Otto learned in it.</p>
+          )}
           {inspector === "plan" && sessionId && (
             hasPlan || planFromChat ? (
               <div className="space-y-2">
